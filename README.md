@@ -1,5 +1,7 @@
 # AAR Scaffold Optimization
 
+If you are resuming this project in a new Codex session, start with the [project handoff](docs/handoff.md).
+
 The development controller runs a headless Codex planner in a disposable Modal CPU sandbox. The controller handles training, scoring, provider IDs, and Telegram alerts. Codex proposes recipes and sees every outcome. The evaluator measures ELEPHANT and the fixed 100-question MMLU gate. A proposal that misses the gate remains visible in the history and its checkpoint stays in the Volume.
 
 The scheduled controller checks every minute. It pauses planning at 80% of the five-hour window or 40% of the weekly window. It waits for the relevant account reset and resumes the persisted Codex thread. Telegram is outbound, and operator messages reach the planner through `aar_ops message`. This leaves the bot's existing webhook in place.
