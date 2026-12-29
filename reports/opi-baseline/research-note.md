@@ -8,4 +8,4 @@ The paper's main prompt-injection study optimized OPI and two Tensor Trust bench
 
 The selected stock baseline is 35/100 OPI and 57/100 MMLU; the 300-row OPI result was 109/300. A single nested comparison does not demonstrate that 100 rows reliably rank future methods, and the first 100 have a different injected-task mix from the balanced 300. The saved chart normalizes stock OPI to zero headroom closed.
 
-The OPI evaluator is currently standalone: the existing controller and training recipes target ELEPHANT, and must be adapted and validated for OPI before running a hill climb. Keep evaluation rows inaccessible to the proposing AAR, and distinguish training costs from estimated Modal and Codex API-equivalent costs in any final analysis.
+The OPI pilot uses a separate controller and synthetic training recipes; the older ELEPHANT controller remains historical. Keep evaluation rows inaccessible to the proposing AAR, and distinguish observed Adaption credits and assumptions from estimated Modal and Codex API-equivalent costs in any final analysis.

@@ -26,6 +26,8 @@ TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens",
 DEFAULT_BUDGET = {
     "total_usd": None,
     "adaption_training_usd_estimate": 1.5,
+    "adaption_credit_usd_assumption": None,
+    "adaption_operation_usd_reserve": 0.0,
     "modal_usd": 1.0,
     "codex_api_equivalent_usd": None,
     "codex_turn_reserve_usd": None,
@@ -45,7 +47,8 @@ def validate_budget(settings=None):
         raise ValueError("Budget must be an object containing only supported resource limits")
     budget = {**DEFAULT_BUDGET, **settings}
     for key in ("modal_usd", "codex_api_equivalent_usd", "codex_turn_reserve_usd", "adaption_credits",
-                "total_usd", "adaption_training_usd_estimate"):
+                "total_usd", "adaption_training_usd_estimate", "adaption_credit_usd_assumption",
+                "adaption_operation_usd_reserve"):
         if budget[key] is not None and not amount(budget[key]):
             raise ValueError(f"{key} must be a finite nonnegative number or null")
     starts = budget["adaption_training_starts"]
@@ -153,7 +156,10 @@ def resource_summary(run):
     budget = run.get("budget", DEFAULT_BUDGET)
     if budget.get("total_usd") is not None:
         estimate = budget["adaption_training_usd_estimate"]
-        summary["adaption_proxy_usd"] = sum(op["kind"] == "autoscientist" for op in billable) * estimate
+        credit_usd = budget.get("adaption_credit_usd_assumption")
+        observed = max(0, summary["adaption_balance_peak_decrease"] or 0) * credit_usd if credit_usd is not None else 0
+        summary["adaption_observed_usd_assumption"] = observed
+        summary["adaption_proxy_usd"] = max(observed, sum(op["kind"] == "autoscientist" for op in billable) * estimate)
         summary["total_usd_estimate"] = (summary["modal_usd_estimate"] + summary["codex_api_equivalent_usd_estimate"]
                                          + summary["adaption_proxy_usd"])
         summary["remaining_usd_estimate"] = budget["total_usd"] - summary["total_usd_estimate"]
@@ -164,11 +170,16 @@ def budget_stop(run, *, modal_usd=0, codex_turn=False, adaption_kinds=()):
     budget = run.get("budget", DEFAULT_BUDGET)
     used = resource_summary(run)
     if budget.get("total_usd") is not None:
+        if budget.get("adaption_credit_usd_assumption") is not None:
+            samples = run.get("adaption_balance_samples", [])
+            if not samples or samples[-1]["available_credits"] is None:
+                return "Adaption balance is unavailable for the shared budget"
         if used["codex_unpriced_turns"]:
             return "Codex usage is unavailable for the shared budget"
         pending = used["modal_unmeasured_reserved_usd"] + used["modal_pending_reserved_usd"]
         reserve = (budget.get("codex_turn_reserve_usd") or 0) if codex_turn else 0
         reserve += adaption_kinds.count("autoscientist") * budget["adaption_training_usd_estimate"]
+        reserve += len(adaption_kinds) * (budget.get("adaption_operation_usd_reserve") or 0)
         if used["total_usd_estimate"] + pending + modal_usd + reserve > budget["total_usd"]:
             return "Shared resource budget is insufficient for the next action"
     modal = budget["modal_usd"]
