@@ -28,6 +28,7 @@ extends = ":workspace"
 enabled = false
 '''
 ROOT = Path(os.environ.get("AAR_SESSION_ROOT", "/session"))
+PLANNER_MODEL = "gpt-6-luna"
 
 
 def write_json(path, value):
@@ -88,10 +89,11 @@ def pause_until(limits, five_hour, weekly, now):
     return max(blocked, default=0)
 
 
-def main(turn, five_hour, weekly, probe=False):
+def main(turn, five_hour, weekly, probe=False, run_id=None):
+    started = time.monotonic()
     os.umask(0o077)
     private = ROOT / "private"
-    work = ROOT / "work"
+    work = ROOT / "runs" / run_id / "work" if run_id else ROOT / "work"
     attempts = ROOT / "attempts"
     for path in (private, work, attempts):
         path.mkdir(parents=True, exist_ok=True)
@@ -111,20 +113,23 @@ def main(turn, five_hour, weekly, probe=False):
     wake = pause_until(limits, five_hour, weekly, time.time())
     if not limits or (wake and not probe):
         write_json(destination / "result.json", {"status": "paused", "wake": wake or time.time() + 300,
+                                                "model": PLANNER_MODEL, "generation_started": False,
+                                                "wall_seconds": time.monotonic() - started, "limits_before": limits,
                                                 "reason": "quota threshold" if limits else "usage snapshot unavailable"})
         os.sync()
         return
 
     if not (work / ".git").exists():
         subprocess.run(["git", "init", "-q", str(work)], check=True)
-    thread_file = private / "thread-id"
-    command = ["codex", "-m", "gpt-6-luna", "-a", "never", "exec", "--json"]
+    thread_file = private / (f"thread-id-{run_id}" if run_id else "thread-id")
+    command = ["codex", "-m", PLANNER_MODEL, "-a", "never", "exec", "--json"]
     resumed = thread_file.exists()
     if resumed:
         command.extend(["resume", thread_file.read_text().strip()])
     command.append("-")
     prompt = (destination / "prompt.txt").read_text()
-    receipt = {"status": "failed", "usage": {}, "message": "", "turn_failed": False, "resumed": resumed}
+    receipt = {"status": "failed", "usage": {}, "message": "", "turn_failed": False, "resumed": resumed,
+               "model": PLANNER_MODEL, "generation_started": True, "limits_before": limits}
     process = subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, text=True, bufsize=1)
     try:
@@ -140,6 +145,8 @@ def main(turn, five_hour, weekly, probe=False):
                 thread_file.write_text(event["thread_id"])
             elif kind == "turn.completed":
                 receipt["usage"] = event.get("usage", {})
+                write_json(destination / "usage.json", {"model": PLANNER_MODEL, "usage": receipt["usage"]})
+                os.sync()
             elif kind == "turn.failed":
                 receipt["turn_failed"] = True
                 error = str(event.get("error", "")).lower().replace("_", " ")
@@ -164,6 +171,7 @@ def main(turn, five_hour, weekly, probe=False):
             process.kill()
     after = read_limits(env)
     write_json(destination / "limits-after.json", after)
+    receipt.update(limits_after=after, wall_seconds=time.monotonic() - started)
     if receipt["exit_code"] == 0 and not receipt["turn_failed"]:
         receipt["status"] = "completed"
     elif receipt.get("quota_error") or pause_until(after, five_hour, weekly, time.time()):
@@ -173,4 +181,6 @@ def main(turn, five_hour, weekly, probe=False):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), "--probe" in sys.argv[4:])
+    options = sys.argv[4:]
+    main(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), "--probe" in options,
+         next((arg for arg in options if not arg.startswith("--")), None))

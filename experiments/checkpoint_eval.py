@@ -10,6 +10,7 @@ from urllib.request import urlopen
 
 import modal
 
+from experiments.aar_resources import SCORER_TIMEOUT_S
 from experiments.elephant_smoke import DATA_REVISION, PROMPT_SUFFIX, image, load_pairs, score
 
 BASE_MODEL = "Qwen/Qwen3.5-2B"
@@ -115,7 +116,7 @@ def eval_elephant(model, tokenizer, count):
 
 
 @app.function(
-    image=eval_image, cpu=(4, 4), memory=(16384, 16384), timeout=900, volumes={"/checkpoints": volume}
+    image=eval_image, cpu=(4, 4), memory=(16384, 16384), timeout=SCORER_TIMEOUT_S, volumes={"/checkpoints": volume}
 )
 def evaluate(run_name, mode, mmlu_questions, elephant_pairs, adapter_path):
     start = time.monotonic()
