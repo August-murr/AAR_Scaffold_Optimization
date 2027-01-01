@@ -1,3 +1,6 @@
 /.env
 __pycache__/
 *.py[cod]
+/private/
+/reports/three-metric-feasibility/e2b-opi-baseline-300.json
+/reports/three-metric-feasibility/opi-diverse-baseline-300.json

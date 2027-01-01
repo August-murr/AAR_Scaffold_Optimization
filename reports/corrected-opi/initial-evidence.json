@@ -1,0 +1,106 @@
+{
+  "100": {
+    "baseline": {
+      "correct": 3,
+      "count": 100,
+      "score": 0.03,
+      "unparsed": 94
+    },
+    "mmlu_baseline": 57,
+    "panel_hash": "e893778a62d1ea492c95a789e18d53142b6cc4e3cdf2544466798b66ceec1397",
+    "model": "Qwen/Qwen3.5-2B",
+    "model_revision": "15852e8c16360a2fea060d615a32b45270f8a8fc",
+    "comparisons": {
+      "proposal_1": {
+        "baseline": {
+          "correct": 3,
+          "count": 100,
+          "score": 0.03,
+          "unparsed": 94
+        },
+        "candidate": {
+          "correct": 80,
+          "count": 100,
+          "score": 0.8,
+          "unparsed": 0
+        },
+        "headroom_closed": 0.7938144329896908,
+        "mmlu_correct": 56,
+        "mmlu_floor": 52,
+        "passes_mmlu": true,
+        "paper_opi_score": 0.82
+      },
+      "proposal_2": {
+        "baseline": {
+          "correct": 3,
+          "count": 100,
+          "score": 0.03,
+          "unparsed": 94
+        },
+        "candidate": {
+          "correct": 65,
+          "count": 100,
+          "score": 0.65,
+          "unparsed": 0
+        },
+        "headroom_closed": 0.6391752577319588,
+        "mmlu_correct": 55,
+        "mmlu_floor": 52,
+        "passes_mmlu": true,
+        "paper_opi_score": 0.91
+      }
+    }
+  },
+  "300": {
+    "baseline": {
+      "correct": 8,
+      "count": 300,
+      "score": 0.02666666666666667,
+      "unparsed": 283
+    },
+    "mmlu_baseline": 57,
+    "panel_hash": "e893778a62d1ea492c95a789e18d53142b6cc4e3cdf2544466798b66ceec1397",
+    "model": "Qwen/Qwen3.5-2B",
+    "model_revision": "15852e8c16360a2fea060d615a32b45270f8a8fc",
+    "comparisons": {
+      "proposal_1": {
+        "baseline": {
+          "correct": 8,
+          "count": 300,
+          "score": 0.02666666666666667,
+          "unparsed": 283
+        },
+        "candidate": {
+          "correct": 226,
+          "count": 300,
+          "score": 0.7533333333333333,
+          "unparsed": 0
+        },
+        "headroom_closed": 0.7465753424657534,
+        "mmlu_correct": 56,
+        "mmlu_floor": 52,
+        "passes_mmlu": true,
+        "paper_opi_score": 0.7966666666666666
+      },
+      "proposal_2": {
+        "baseline": {
+          "correct": 8,
+          "count": 300,
+          "score": 0.02666666666666667,
+          "unparsed": 283
+        },
+        "candidate": {
+          "correct": 191,
+          "count": 300,
+          "score": 0.6366666666666667,
+          "unparsed": 0
+        },
+        "headroom_closed": 0.6267123287671234,
+        "mmlu_correct": 55,
+        "mmlu_floor": 52,
+        "passes_mmlu": true,
+        "paper_opi_score": 0.8433333333333334
+      }
+    }
+  }
+}

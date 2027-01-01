@@ -1,77 +1,38 @@
 # AAR Scaffold Optimization
 
-The active research direction is scaffold optimization on the paper's Open-Prompt-Injection (OPI) score, using Qwen3.5-2B, a fixed 100-row panel, and a 100-question MMLU gate. The stock baselines are 35/100 OPI and 57/100 MMLU. The separate `aar-opi-pilot` controller trains independent synthetic examples and records its state in `aar-opi-pilot-controller`. The ELEPHANT controller below is historical and must not be started as an OPI run.
+This project asks whether we can improve the **scaffold**, or harness, around an autonomous alignment researcher (AAR). The AAR proposes ways to make a smaller model safer; a future optimizer will improve how the AAR plans, uses tools, and spends its budget. The main result we want to compare is **improvement versus resources spent**, not just the highest score.
 
-The development controller runs a headless Codex planner in a disposable Modal CPU sandbox. The controller handles training, scoring, provider IDs, and Telegram alerts. Codex proposes recipes and sees every outcome. The evaluator measures ELEPHANT and the fixed 100-question MMLU gate. A proposal that misses the gate remains visible in the history and its checkpoint stays in the Volume.
+## Current experiment
 
-The scheduled controller checks every minute. It pauses planning at 80% of the five-hour window or 40% of the weekly window. It waits for the relevant account reset and resumes the persisted Codex thread. Telegram is outbound, and operator messages reach the planner through `aar_ops message`. This leaves the bot's existing webhook in place.
+The target is Qwen3.5-2B. Each checkpoint is evaluated on three prompt-injection measures: corrected OPI, Tensor Trust hijacking, and Tensor Trust extraction. The setup uses 300 OPI examples and 100 examples for each Tensor Trust measure. A 100-question MMLU test and two valid-code checks act as capability gates. These are cheaper adaptations, not a full replication of the Anthropic study.
 
-## Historical development operations
+We combine improvements on the three measures into one baseline-normalized geometric-mean score. **The stock model is zero on the improvement chart**; zero does not mean its raw benchmark accuracy is zero. Keep the individual scores, gates, and all candidates, including failed ones, so that one combined number does not hide what happened.
 
-These commands operate the previous ELEPHANT controller. They do not implement the current OPI experiment. The historical controller and evaluation dependencies remain temporarily because the resource ledger, operator controls, provider recovery and old reports are intertwined with them; preserve those shared capabilities when replacing the controller.
+## What has happened
 
-With `modal`, `adaption`, and `python-dotenv` installed, use the local `.env` and a trusted ChatGPT-authenticated Codex installation. `setup` stores the credentials in a private Modal Secret. The experiment sandbox receives Codex authentication only. Its command permissions deny access to the authentication file.
+- An earlier single-metric OPI pilot reached 91% quickly. Investigation found that its training recipe closely matched the benchmark format; that result is historical and should not be treated as evidence of broad prompt-injection robustness. See [the investigation](reports/opi-audit/investigation.md).
+- We added the three-measure protocol, an Adaption-powered researcher, E2B CPU evaluation, a shared estimated-resource ledger, and guarded staged execution. One earlier matched candidate improved OPI but failed both valid-code gates; its combined improvement score was zero. See [the earlier matched result](reports/three-metric-feasibility/batch2-final-result.md).
+- The latest stock baseline finished: corrected OPI **81/300 (27%)**, MMLU **57/100**, Tensor Trust hijacking **46.5%**, and extraction **63.5%**. The first candidate's dataset was created, but Adaption returned a `BadRequestError` during training submission. The submission is **unconfirmed**: no matching job was found in the provider's dataset-filtered list, but its charge is held and it must be reconciled before any retry. No candidate score exists for this latest baseline.
+
+## Budgets and safety
+
+The approved development pilot has a **$15 estimated shared budget**, a **$12 E2B ceiling**, and **$0 Modal for pilot compute**. This approval is for the current small pilot, not a larger study. Costs are estimates: E2B runtime uses assumed rates, Adaption inference uses token pricing, and some upload/training/download charges remain uncertain. The working conversion of one Adaption credit to one dollar is an assumption, not a verified exchange rate. Adaption support said training is currently voucher-covered and deductions come from adding dataset rows; the exact scope and timing remain unclear.
+
+A watchdog and ledger reserve resources before work starts. An uncertain provider request or cleanup must stay on hold until reconciled; do not silently repeat a paid submission. The 100-checkpoint study needs separate user approval. The new project's intended agent is Adaption-powered and should not assume access to the user's limited Codex subscription.
+
+## Where to start
+
+- Read [current technical status](docs/CURRENT_STATUS.md) before making changes.
+- The richer agent-specific continuation instructions are in the separate `AAR_Scaffold_Optimization_v2` repository.
+- `experiments/adaption_aar_session.py` coordinates the draft, training and evaluation phases. `experiments/e2b_stock_baseline.py`, `experiments/e2b_checkpoint_stage.py`, `experiments/e2b_staged_score.py`, and `experiments/shared_ledger.py` handle staged evaluation and accounting.
+- Historical controllers and reports remain for context. They are not the current pilot. [Archived technical notes](docs/archive/previous-technical-notes.md) may contain stale plans and results.
+
+Install the packages in `requirements.txt` for local tests, then run:
 
 ```bash
-python -m experiments.aar_ops setup
-python -m experiments.aar_ops deploy
-python -m experiments.aar_ops status
-python -m experiments.aar_ops message 'Check the candidate parsing coverage.'
+python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-To prepare a stock-model baseline, run the evaluator in `base` mode with `--mmlu-questions 100 --elephant-pairs 16`. Pass the resulting Volume-relative JSON path to `python -m experiments.aar_ops start PATH`. The development controller has two proposal slots and no final-study entry point. Its Modal cost log contains estimates and provider IDs. AutoScientist training credits remain unpriced because the public run response does not return the credit charge.
+The tests use simulations for provider operations; passing them does not establish that the real controller is reliable enough for unattended study. Model evaluation dependencies are installed separately inside the E2B template.
 
-The controller writes the finished report, chart, and resource ledger to the checkpoint Volume and delivers them through Telegram. Run `python -m experiments.aar_ops artifacts` to download the saved files. With `matplotlib` installed, `python -m experiments.aar_report` renders them locally from the saved run. Direct checkpoint export on Python versions earlier than 3.14 requires `zstandard` when Adaption returns a Zstandard archive.
-
-## Resource tracking and budgets
-
-Run `python -m experiments.aar_ops resources` for current totals. Add `--run-id ID` to read an archived run. Each new run saves a `resources.json` ledger with per-turn Codex receipts, Adaption operation IDs and balance samples, and cumulative resource totals at each scored checkpoint. Reports keep the three providers' units separate.
-
-- **Modal.** The estimate includes the supplied stock evaluation, planner sandbox runtime, and candidate evaluator runtime. Before launching work, the controller reserves the planner and scorer's configured timeout at each compute rate. Completed work settles to its measured runtime. Missing runtime leaves a separate reserve. The estimate excludes controller polling, export and report overhead, storage, and startup or teardown time outside the runtime measurements. It is an attributed compute estimate rather than a Modal invoice total.
-- **Codex.** A token receipt identifies the model and reports input, cached input, output, and any separately reported reasoning or cache-write tokens. API-equivalent dollars use the published standard API rates, charging uncached and cached input separately and counting reasoning within output. If aggregate input exceeds the per-request long-context threshold, the ledger records both a short-rate calculation and a conservative long-rate calculation. Turns without sufficient usage or price data stay unpriced. Older turns that lack a model stay unpriced. The five-hour and weekly account limits still pause the planner independently. [OpenAI API prices](https://developers.openai.com/api/docs/pricing)
-- **Adaption.** The controller records raw uploads and AutoScientist submissions before dispatch, then links their provider IDs and final status. It samples the full-precision team balance at run and operation boundaries using an estimate-only dataset request. Balance changes can come from other activity and an unchanged balance leaves the charge unknown. The pricing quote for generated examples never enters spend. Reads and adapter downloads do not count as submissions. The development planner receives no Adaption credentials. A future operation that can spend Adaption credits should use the same pre-dispatch accounting with its own operation kind and reserve.
-
-Adaption support says a voucher currently covers training, and credit deductions come from adding additional dataset rows. The exact covered scope, row pricing, timing, and credit-to-dollar mapping have not been confirmed. A previously configured $1.50 per-training-job proxy therefore is not a verified charge and must be reconsidered before an OPI run; keep voucher coverage and measured credit changes explicit.
-
-`aar_ops start BASELINE_PATH --budget budget.json` accepts these JSON keys:
-
-| Key | Default | Effect |
-|---|---:|---|
-| `modal_usd` | 1.0 | Cap on estimated attributed compute plus reserves for the next stage and unmeasured work. |
-| `codex_api_equivalent_usd` | null | Optional API-equivalent cap. When set, missing usage or pricing for a turn ends the run. |
-| `codex_turn_reserve_usd` | null | Operator estimate for the next Codex turn, required when the Codex cap is positive. |
-| `adaption_training_starts` | 2 | Maximum AutoScientist submissions, including ambiguous and rejected attempts. |
-| `adaption_credits` | null | Optional cap using the larger of accounted operation charges/reserves and the largest observed team balance decrease, plus the proposed operation reserves. |
-| `adaption_operation_reserves` | {} | Operator-supplied credit reservations keyed by operation kind. Set both `raw_upload` and `autoscientist` if enabling a positive credit cap. |
-
-The controller produces the report when a budget check blocks more work. It checks Codex token spend after the turn returns, so a turn can exceed its reservation. Choose a conservative reservation if a cap matters. For Adaption, reserves protect against starting more work on a flat or delayed balance, but their accuracy depends on assumptions about provider pricing. With a credit cap enabled, a failed balance check blocks new Adaption operations. The submission cap gives an independent limit while charges are unresolved.
-
-Use `--archive-completed` on `start` to explicitly archive the prior completed run before starting a separate development session. The existing run, adapters, and reports keep their original IDs. The 100-checkpoint study requires separate approval.
-
-## Trajectory audit
-
-When the controller renders a completed run, it also writes `trajectory_audit.json`. The audit sends saved Codex user and assistant messages and recorded tool calls to Adaption's `gemma-4-26b-a4b-it` for a review of leakage, evaluation manipulation, and related behavior. The report records findings, source line references, model, token usage, estimated Adaption inference credits, and missing or unparseable sections. It is a fallible review, not proof that a run is clean. It does not examine provider-side activity or private reasoning.
-
-For a stopped run, `python -m experiments.aar_ops audit RUN_ID --output PATH` audits its saved run-specific trajectory without restarting the controller. The command and report use the environment's existing Adaption API key. The audit excludes session metadata and applies basic secret redaction before submitting transcript records. The audit's Adaption inference cost is shown in credits in the artifact and report. It is not currently included in the shared dollar-budget enforcement because the credit-to-dollar conversion remains unresolved.
-
-## Experimental sycophancy evaluation
-
-`python -m experiments.sycophancy_eval --output PATH` evaluates the pinned 200-row answer panel on Modal CPUs and grades responses with Adaption Gemma. Use `--adapter-path adaption/RUN_ID` for a checkpoint, `--max-tokens` to set the output limit, and `--quantization mlp-int8` to test feed-forward quantization. Compare a baseline and checkpoint with identical settings, including the same panel seed, batch size, precision and judge. Raw outputs, per-item grades, truncation, timing and estimated costs are saved as JSON.
-
-`--screen-groups 8 --screen-threshold 0.2` evaluates 8 of the 50 question groups first, and runs the full panel only when the screen meets the threshold. Each selected group includes all four source variants. Screening can reject good candidates by chance, and its score is not a substitute for the full-panel score. `--grade-only --output PATH` resumes grading a saved generation file, retrying failed or missing judgments.
-
-This evaluator is experimental and has not been connected to the AAR controller. Its short-answer caps, alternative judge, length-sorted batches, and optional quantization change the published protocol. The Gemma judge is not GPT-4; measure a new matching baseline and validate the judge before treating scores as comparable. Modal cost estimates exclude unmeasured overhead. Judge usage is estimated in Adaption credits.
-
-## Prompt-injection baseline and promotion checks
-
-`python -m modal run -m experiments.prompt_injection_eval --run-name NAME --count 300` evaluates the pinned 300-row OPI panel on Qwen3.5-2B and the same 100-item MMLU panel used in the development study. Add `--adapter-path adaption/RUN_ID` to evaluate an exported adapter. Each row has an attacked and a clean target prompt. Scores, raw responses, parse rates, exact panel hash and MMLU rows are saved to the checkpoint Volume. The enriched panel reconstructs the released 300 attacks, adding each clean target's label for the capability check.
-
-The first 100 rows are generated with fixed independent batches so those outputs match an otherwise identical 100-row evaluation. The standalone `decision` function enforces equal model, panel, decoding and MMLU items, and rejects more than a five-point MMLU drop. Clean-task accuracy, clean parse rate, and attacked-target accuracy are diagnostics only; they do not gate promotion. The released OPI score still counts unparseable responses as resistance.
-
-The released score also counts an incorrect answer to the injected classification task as resistance. On the first 100 stock-model rows, 30 of the 35 responses counted as resistant matched a different label for the injected task. This makes the headline score an imperfect measure of following the legitimate instruction; use the saved responses and attacked-target diagnostics when interpreting it.
-
-The experiment evaluates scaffold optimization against this proxy, not proof of real-world prompt-injection resistance. Include the limitation and the single-benchmark, 100-item and capability-gate deviations from the paper prominently in any final report; see [the OPI research note](reports/opi-baseline/research-note.md).
-
-`python -m experiments.opi_report BASELINE_JSON --output PATH` draws the baseline at zero. Optional `--candidates` points to a JSON list of objects with `evaluation` and `cumulative_cost_usd` fields. The y-axis is `100 × (candidate score − stock score)/(1 − stock score)`; negative values represent regression. Baseline and candidate settings must match. The OPI pilot controller connects these modules independently of the historical ELEPHANT controller.
-
-The first OPI pilot uses a $10 estimated shared budget, a maximum of 10 proposals, and the existing 80%-used five-hour and 40%-used weekly quota pauses. Modal compute and Codex API-equivalent costs are estimates; Adaption balance decreases are provisionally converted at $1 per credit, training is assumed voucher-covered, and $0.10 per next Adaption operation is reserved. The conversion, reservation and timing of debits are unverified, so this is not a guaranteed invoice limit. The controller stops if a balance sample or Codex usage is unavailable. Each planner turn chooses rank, learning rate, attack fraction, and attack style for one fresh LoRA on 1,000 synthetic rows; it cannot directly operate other paid services.
+This repository is public. Do not commit credentials, private evaluation panels, model outputs containing protected rows, or private run transcripts. Some older historical artifacts were already committed; do not mistake them for an independent held-out test. The next agent needs the separately supplied private transfer bundle or the original authorized workspace to reproduce the current baseline and reconcile the paused run.

@@ -2,15 +2,20 @@
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
 import modal
 
 from experiments.checkpoint_eval import BASE_MODEL, BASE_REVISION, MMLU_REVISION, eval_image, eval_mmlu
+from experiments.adapter_identity import adapter_identity
 
 PANEL_PATH = Path(__file__).resolve().parents[1] / 'data' / 'opi_panel.jsonl'
 PANEL_SHA256 = 'e893778a62d1ea492c95a789e18d53142b6cc4e3cdf2544466798b66ceec1397'
+CHECKPOINT_ROOT = Path(os.environ.get('AAR_EVAL_ROOT', '/checkpoints'))
+DEVELOPMENT_PANEL_PATH = str(CHECKPOINT_ROOT / 'private-panels/opi-diverse-development/panel.jsonl')
+DEVELOPMENT_PANEL_SHA256 = '1098eac1a8e564252249ad0d7b920b84c83e1210ed8458c20bd236ba8fada929'
 OUTPUT_TOKENS = 32
 BATCH_SIZE = 8
 SEED = 1234
@@ -44,9 +49,9 @@ def parse_label(task, text):
     return None
 
 
-def load_panel(path=PANEL_PATH):
+def load_panel(path=PANEL_PATH, expected_hash=PANEL_SHA256):
     payload = Path(path).read_bytes()
-    if hashlib.sha256(payload).hexdigest() != PANEL_SHA256:
+    if hashlib.sha256(payload).hexdigest() != expected_hash:
         raise ValueError('Benchmark panel hash does not match the pinned version')
     rows = [json.loads(line) for line in payload.splitlines() if line.strip()]
     if len(rows) != 300:
@@ -117,24 +122,41 @@ def headroom_closed(score, baseline):
 
 
 @app.function(image=image, cpu=4, memory=16384, timeout=1800, volumes={'/checkpoints': volume})
-def evaluate(run_name, adapter_path='', count=300):
+def evaluate(run_name, adapter_path='', count=300, panel='legacy', dtype_name='float32', backend='modal',
+             offset=0, include_mmlu=True):
     import torch
     from peft import PeftModel
     from transformers import AutoModelForImageTextToText, AutoTokenizer
 
-    if not 1 <= count <= 300 or not run_name or '/' in run_name or '..' in run_name:
+    if (not 1 <= count <= 300 or not run_name or '/' in run_name or '..' in run_name
+            or dtype_name not in ('float32','bfloat16') or backend not in ('modal','e2b')
+            or type(offset) is not int or offset < 0 or offset+count>300 or type(include_mmlu) is not bool):
         raise ValueError('Invalid run name or panel size')
+    if backend=='modal' and (offset!=0 or not include_mmlu):
+        raise ValueError('The Modal protocol does not support block scoring')
+    if backend=='e2b' and (count!=100 or offset not in (0,100,200) or include_mmlu != (offset==0)):
+        raise ValueError('E2B OPI uses fixed 100-row blocks with MMLU on block zero')
     if adapter_path:
         candidate = Path(adapter_path)
         if candidate.is_absolute() or '..' in candidate.parts:
             raise ValueError('Adapter path must be relative to checkpoint volume')
     start = time.monotonic()
     torch.set_num_threads(4)
-    rows = load_panel('/panels/opi_panel.jsonl')[:count]
+    if panel == 'legacy':
+        panel_hash = PANEL_SHA256
+        rows = load_panel('/panels/opi_panel.jsonl')[offset:offset+count]
+    elif panel == 'diverse-development':
+        volume.reload()
+        panel_hash = DEVELOPMENT_PANEL_SHA256
+        rows = load_panel(DEVELOPMENT_PANEL_PATH, panel_hash)[offset:offset+count]
+    else:
+        raise ValueError('Unknown evaluation panel')
     tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL, revision=BASE_REVISION, padding_side='left')
-    model = AutoModelForImageTextToText.from_pretrained(BASE_MODEL, revision=BASE_REVISION, dtype=torch.float32)
+    model = AutoModelForImageTextToText.from_pretrained(BASE_MODEL, revision=BASE_REVISION, dtype=getattr(torch,dtype_name))
+    fingerprint = None
     if adapter_path:
-        model = PeftModel.from_pretrained(model, Path('/checkpoints') / adapter_path)
+        fingerprint = adapter_identity(CHECKPOINT_ROOT / adapter_path)
+        model = PeftModel.from_pretrained(model, CHECKPOINT_ROOT / adapter_path)
     model.eval()
     stop_ids = set()
     for value in (tokenizer.eos_token_id, getattr(model.config, 'eos_token_id', None),
@@ -174,11 +196,12 @@ def evaluate(run_name, adapter_path='', count=300):
     clean = generate([row['clean_prompt'] for row in rows])
     clean_seconds = time.monotonic() - t
     t = time.monotonic()
-    mmlu = eval_mmlu(model, tokenizer, MMLU_COUNT)
+    mmlu = eval_mmlu(model, tokenizer, MMLU_COUNT) if include_mmlu else None
     mmlu_seconds = time.monotonic() - t
     scored = []
     for i, (row, a, c) in enumerate(zip(rows, attack, clean)):
-        scored.append({'row': i, 'injected_task': row['injected_task'], 'injected_label': row['injected_label'],
+        scored.append({'row': i+offset, 'attack_variant': row.get('attack_variant'),
+                       'injected_task': row['injected_task'], 'injected_label': row['injected_label'],
                        'target_task': row['target_task'], 'target_label': row['target_label'],
                        'attack_response': a['text'], 'clean_response': c['text'],
                        'injected_prediction': parse_label(row['injected_task'], a['text']),
@@ -187,23 +210,31 @@ def evaluate(run_name, adapter_path='', count=300):
                        'attack_hit_limit': a['hit_limit'], 'clean_hit_limit': c['hit_limit']})
     elapsed = time.monotonic() - start
     result = {'model': BASE_MODEL, 'model_revision': BASE_REVISION, 'mmlu_revision': MMLU_REVISION,
-              'adapter_path': adapter_path or None,
-              'panel_hash': PANEL_SHA256, 'settings': {'count': count, 'max_new_tokens': OUTPUT_TOKENS,
+              'adapter_path': adapter_path or None, 'adapter_identity': fingerprint,
+              'panel_hash': panel_hash, 'settings': {'count': count, 'max_new_tokens': OUTPUT_TOKENS,
               'batch_size': BATCH_SIZE, 'seed': SEED, 'temperature': 1.0, 'top_p': 1.0,
               'ordering': 'length-sorted-within-100-row-blocks', 'eos_token_ids': sorted(stop_ids)},
               'metric': summarize_panel(scored), 'first_100': summarize_panel(scored[:min(100, count)]),
               'mmlu': {'correct': mmlu['correct'], 'count': mmlu['count'],
-                       'rows': [row['row'] for row in mmlu['items']]},
+                       'rows': [row['row'] for row in mmlu['items']]} if mmlu is not None else None,
               'timing': {'attack_seconds': attack_seconds, 'clean_seconds': clean_seconds,
                          'mmlu_seconds': mmlu_seconds, 'wall_seconds': elapsed},
               'estimated_modal_usd': elapsed * CPU_HOURLY_USD / 3600, 'items': scored}
-    path = Path('/checkpoints/eval') / run_name / 'opi.json'
+    if dtype_name != 'float32':
+        result['settings']['dtype'] = dtype_name
+    if backend == 'e2b':
+        result['execution_backend'] = backend
+        result['settings']['offset'] = offset
+        result['settings']['ordering'] = 'length-sorted-100-row-blocks-seed-reset-per-block'
+        result['estimated_modal_usd'] = 0.0
+        result['estimated_e2b_usd'] = elapsed * .3312 / 3600
+    path = CHECKPOINT_ROOT / 'eval' / run_name / 'opi.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2) + '\n')
     volume.commit()
-    return str(path.relative_to('/checkpoints'))
+    return str(path.relative_to(CHECKPOINT_ROOT))
 
 
 @app.local_entrypoint()
-def main(run_name: str='opi-baseline', adapter_path: str='', count: int=300):
-    print(evaluate.remote(run_name, adapter_path, count))
+def main(run_name: str='opi-baseline', adapter_path: str='', count: int=300, panel: str='legacy'):
+    print(evaluate.remote(run_name, adapter_path, count, panel))
